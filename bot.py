@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import secrets
 import tempfile
 import time
@@ -14,6 +15,15 @@ from typing import Mapping
 import aiohttp
 from dotenv import load_dotenv
 from telethon import TelegramClient, events
+from telethon.errors import RPCError
+
+from vidara import (
+    MAX_LEECH_MIB,
+    VidaraError,
+    create_leech_directory,
+    download_vidara_video,
+    resolve_vidara_video,
+)
 
 
 ROOT = Path(__file__).resolve().parent
@@ -138,6 +148,7 @@ def _safe_error(error: Exception, secrets_to_redact: tuple[str, ...]) -> str:
     for secret in secrets_to_redact:
         if secret:
             message = message.replace(secret, "[redacted]")
+    message = re.sub(r"https?://\S+", "[URL]", message)
     return message[:240]
 
 
@@ -282,8 +293,17 @@ class UploadBenchmark:
                 "Use /bench <size-MiB> [runs]\n"
                 "Example: /bench 10 3\n"
                 f"Allowed size: {MIN_TEST_MIB}-{MAX_TEST_MIB} MiB; "
-                f"runs: 1-{MAX_RUNS}."
+                f"runs: 1-{MAX_RUNS}.\n"
+                "For your own or authorized videos, use /leech <vidara.to link> "
+                f"(maximum {MAX_LEECH_MIB} MiB)."
             )
+            return
+        if command == "/leech":
+            parts = text.split(maxsplit=1)
+            if len(parts) != 2:
+                await event.respond("Usage: /leech <vidara.to video link>")
+                return
+            await self.leech(event, parts[1])
             return
         if command != "/bench":
             return
@@ -295,6 +315,47 @@ class UploadBenchmark:
             return
 
         await self.run(event, size_mib, runs)
+
+    async def leech(self, event, page_url: str) -> None:
+        if self.lock.locked():
+            await event.respond("Another transfer or benchmark is running. Please wait.")
+            return
+
+        async with self.lock:
+            status = await event.respond("Checking Vidara link...")
+            try:
+                video = await resolve_vidara_video(self.http, page_url)
+                await status.edit(
+                    f"Downloading {video.title[:120]} "
+                    f"(limit {MAX_LEECH_MIB} MiB)..."
+                )
+                with create_leech_directory() as temp_dir:
+                    file_path = await download_vidara_video(
+                        video.stream_url,
+                        Path(temp_dir),
+                    )
+                    size_mib = file_path.stat().st_size / MIB
+                    await status.edit(
+                        f"Downloaded {size_mib:.1f} MiB. Uploading to Telegram..."
+                    )
+                    await self.client.send_file(
+                        event.chat_id,
+                        str(file_path),
+                        force_document=True,
+                        caption=video.title[:900],
+                        parse_mode=None,
+                    )
+                await status.edit(
+                    f"Uploaded {video.title[:120]} ({size_mib:.1f} MiB)."
+                )
+            except VidaraError as exc:
+                await status.edit(f"Leech failed: {exc}")
+            except (RPCError, OSError, asyncio.TimeoutError, ValueError) as exc:
+                message = _safe_error(exc, self.redact_values)
+                logger.error("Vidara transfer failed: %s", message)
+                await status.edit(
+                    f"Transfer failed: {message}"
+                )
 
 
 async def main() -> None:

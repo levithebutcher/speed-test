@@ -1,6 +1,7 @@
 import unittest
 
 from bot import create_test_file, load_config, parse_bench_command
+from vidara import VidaraError, parse_vidara_link
 
 
 class ParseBenchCommandTests(unittest.TestCase):
@@ -52,6 +53,33 @@ class TestFileTests(unittest.TestCase):
             self.assertEqual(path.stat().st_size, MIB)
         finally:
             path.unlink(missing_ok=True)
+
+
+class VidaraLinkTests(unittest.TestCase):
+    def test_accepts_supported_vidara_page_formats(self):
+        self.assertEqual(
+            parse_vidara_link("https://vidara.to/xkNOuHSrCNMj?24"),
+            "xkNOuHSrCNMj",
+        )
+        self.assertEqual(
+            parse_vidara_link("www.vidara.to/e/Abcd_1234"),
+            "Abcd_1234",
+        )
+        self.assertEqual(
+            parse_vidara_link("https://vidara.to/v/Abcd-1234/"),
+            "Abcd-1234",
+        )
+
+    def test_rejects_non_vidara_hosts_and_unsupported_paths(self):
+        for url in (
+            "https://vidara.to.evil.example/Abcd1234",
+            "http://vidara.to/Abcd1234",
+            "https://vidara.to/watch/Abcd1234",
+            "https://user@vidara.to/Abcd1234",
+        ):
+            with self.subTest(url=url):
+                with self.assertRaises(VidaraError):
+                    parse_vidara_link(url)
 
 
 if __name__ == "__main__":

@@ -28,11 +28,21 @@ one through each upload method. `/bench 10 3` therefore sends six test files.
    ```
 
 6. Open a private chat with the bot and send `/bench 10` or `/bench 10 3`.
+7. For a video you own or are authorized to redistribute, send
+   `/leech https://vidara.to/<video-code>`.
 
 The bot ignores messages from anyone other than `ADMIN_USER_ID` and ignores
 group chats. It creates a random temporary file locally and deletes it after
 the test. The Telethon session file and `.env` contain sensitive credentials;
 keep them private.
+
+The Vidara leech command accepts Vidara video page links (`/<code>`, `/e/<code>`
+or `/v/<code>`), downloads the playable stream, and uploads it through MTProto.
+Downloads are limited to 1900 MiB and temporary files are removed after the
+upload attempt. The Vidara site may change its API or stream format; links that
+require sign-in or other access the bot does not have are not supported. If the
+stream separates audio and video, FFmpeg must be installed and available on
+`PATH` for yt-dlp to combine them.
 
 ## Bot API endpoint
 
