@@ -1,0 +1,7 @@
+.env
+.venv/
+.telegram-upload-bench.session
+.telegram-upload-bench.session-journal
+.tmp/
+__pycache__/
+tests/__pycache__/
