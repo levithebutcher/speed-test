@@ -1,4 +1,4 @@
-aiohttp>=3.9,<4
-Telethon>=1.41,<2
-python-dotenv>=1.0,<2
-yt-dlp>=2025.1.26,<2027
+pyrogram
+tgcrypto
+python-dotenv
+psutil

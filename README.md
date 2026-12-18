@@ -1,57 +1,52 @@
-# Telegram Upload Benchmark Bot
+# Leech Speed Tester Bot
 
-A private Telegram bot that uploads the same generated test file using the Bot
-API and Telethon/MTProto, then reports elapsed time and MiB/s for each method.
+A private Telegram bot for comparing `wget`, `curl`, and `aria2c` download
+speeds, then measuring a Telegram document upload using the fastest successful
+download engine.
 
-The test size is capped at 45 MiB so both methods use the same file size below
-the standard Bot API upload limit. Each run sends two files to the private chat:
-one through each upload method. `/bench 10 3` therefore sends six test files.
+The upload measurement downloads the selected test file again, sends it to the
+authorized user's private chat, and removes the local temporary file afterward.
+Use only files and URLs you are authorized to access and transfer.
 
-## Setup on Windows
+## Requirements
 
-1. Create a bot with [@BotFather](https://t.me/BotFather).
-2. Get `API_ID` and `API_HASH` from [my.telegram.org](https://my.telegram.org).
-3. Find your Telegram numeric user ID and place it in `ADMIN_USER_ID`.
-4. In PowerShell, from this folder:
+- Python 3.9 or newer
+- `wget`, `curl`, and `aria2c` available on `PATH`
+- Telegram API credentials and a bot token
+
+On Windows, install the external download tools separately and ensure they are
+available on `PATH`. The included notebook installs them in Google Colab.
+
+## Setup
+
+1. Copy `.env.example` to `.env`.
+2. Set `API_ID`, `API_HASH`, `BOT_TOKEN`, and `ADMIN_ID`. `OWNER_ID` is accepted
+   as a legacy alternative to `ADMIN_ID`.
+3. Optionally adjust the download limits and test URLs in `.env`.
+4. Install Python dependencies and start the bot:
 
    ```powershell
-   py -3 -m venv .venv
+   python -m venv .venv
    .\.venv\Scripts\Activate.ps1
    python -m pip install -r requirements.txt
-   Copy-Item .env.example .env
+   python main.py
    ```
 
-5. Add the values to `.env`, then start the bot:
+Open a private chat with the bot and send `/start`. The bot is restricted to
+the configured admin and allowed user IDs.
 
-   ```powershell
-   python bot.py
-   ```
+## Commands
 
-6. Open a private chat with the bot and send `/bench 10` or `/bench 10 3`.
-7. For a video you own or are authorized to redistribute, send
-   `/leech https://vidara.to/<video-code>`.
+- `/test` — choose a test URL and download engine, then run the benchmark
+- `/status` — view the current session state
+- `/cancel` — request cancellation of the current test
+- `/help` — show bot instructions
 
-The bot ignores messages from anyone other than `ADMIN_USER_ID` and ignores
-group chats. It creates a random temporary file locally and deletes it after
-the test. The Telethon session file and `.env` contain sensitive credentials;
-keep them private.
+The `leech_speed_bot.ipynb` notebook provides a Google Colab setup. It does not
+keep the Colab runtime awake; follow the runtime's normal usage limits.
 
-The Vidara leech command accepts Vidara video page links (`/<code>`, `/e/<code>`
-or `/v/<code>`), downloads the playable stream, and uploads it through MTProto.
-Downloads are limited to 1900 MiB and temporary files are removed after the
-upload attempt. The Vidara site may change its API or stream format; links that
-require sign-in or other access the bot does not have are not supported. If the
-stream separates audio and video, FFmpeg must be installed and available on
-`PATH` for yt-dlp to combine them.
+## Configuration and safety
 
-## Bot API endpoint
-
-`BOT_API_BASE_URL` defaults to Telegram's hosted Bot API. To test against a
-self-hosted Local Bot API Server, set it to that server's base URL, for example
-`http://127.0.0.1:8081`. The Bot API and MTProto results are affected by server
-location, network route, Telegram-side limits, and disk speed; this benchmark
-does not guarantee a particular maximum speed.
-
-MTProto uses Telethon's normal `send_file` behavior. This is a baseline
-comparison, not a custom parallel-chunk uploader. If you want to test a tuned
-parallel uploader later, benchmark it separately against these results.
+Never commit `.env`; it contains private credentials and is excluded by
+`.gitignore`. Keep test URLs within the configured size and timeout limits.
+Temporary download files are removed after the upload test.
