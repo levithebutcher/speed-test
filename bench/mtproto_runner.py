@@ -325,7 +325,7 @@ async def run_mtproto_suite(
                 shared_chat_id = settings.bench_chat_id
                 shared_msg_id = int(raw["uploaded_message_id"])
 
-            results.append({
+            row = {
                 "worker_id": spec.id,
                 "label": raw.get("label", label),
                 "lib_version": raw.get("lib_version", ""),
@@ -337,7 +337,9 @@ async def run_mtproto_suite(
                 "upload": _summarize_raw_direction(raw.get("upload"), "upload"),
                 "download": _summarize_raw_direction(raw.get("download"), "download"),
                 "error": raw.get("error"),
-            })
+            }
+            results.append(row)
+            await _notify(on_progress, "worker_result", row)
     finally:
         safe_remove(run_work_dir)
 
@@ -379,8 +381,42 @@ def _cli() -> int:
     workers = [w.strip() for w in args.workers.split(",") if w.strip()]
 
     async def log_progress(stage: str, payload: dict[str, Any]) -> None:
-        if stage in ("sysinfo", "seed", "venv", "worker_start", "flood_wait", "retry", "done"):
-            print(f"[{stage}] {payload}", flush=True)
+        if stage == "sysinfo":
+            print("-> Checking Colab VM (disk, RAM, IP)...", flush=True)
+        elif stage == "seed":
+            print(f"-> Preparing {payload.get('size_mb')} MiB random test file...", flush=True)
+        elif stage == "venv":
+            print(f"-> Environment ready check: {payload.get('worker')}", flush=True)
+        elif stage == "worker_start":
+            print(
+                f"\n[{payload.get('index')}/{payload.get('total_jobs')}] "
+                f"Testing {payload.get('worker')} (round {payload.get('round')})...",
+                flush=True,
+            )
+        elif stage == "flood_wait":
+            print(
+                f"   ! FloodWait ({payload.get('direction')}): "
+                f"{payload.get('wait_sec')}s (#{payload.get('count')})",
+                flush=True,
+            )
+        elif stage == "retry":
+            print(
+                f"   ! Retry ({payload.get('direction')}): #{payload.get('retries')} — {payload.get('reason')}",
+                flush=True,
+            )
+        elif stage == "worker_result":
+            ul = payload.get("upload") or {}
+            dl = payload.get("download") or {}
+            if payload.get("error"):
+                print(f"   FAIL | {payload.get('error')}", flush=True)
+            else:
+                ul_txt = f"{ul['avg_mib_s']:.2f} MiB/s (stab {ul['stability_score']:.0f})" if ul.get("success") else f"FAIL ({ul.get('error')})"
+                dl_txt = f"{dl['avg_mib_s']:.2f} MiB/s (stab {dl['stability_score']:.0f})" if dl.get("success") else f"FAIL ({dl.get('error')})"
+                print(
+                    f"   OK   | Upload: {ul_txt} | Download: {dl_txt} | "
+                    f"DC{payload.get('dc_id')} | {payload.get('crypto_backend')} | uvloop={payload.get('uvloop')}",
+                    flush=True,
+                )
 
     report = asyncio.run(
         run_mtproto_suite(
@@ -394,7 +430,25 @@ def _cli() -> int:
             reuse_venvs=not args.force_reinstall,
         )
     )
-    print("\n" + report["table"])
+    print("\n================ FINAL RANKING ================")
+    print(report["table"])
+    ok_rows = [
+        r for r in report["results"]
+        if (r.get("upload") or {}).get("success") and (r.get("download") or {}).get("success")
+    ]
+    if ok_rows:
+        best = max(ok_rows, key=lambda r: r["upload"]["avg_mib_s"] + r["download"]["avg_mib_s"])
+        print(
+            f"\nWinner: {best['label']} — "
+            f"UL {best['upload']['avg_mib_s']:.2f} MiB/s | "
+            f"DL {best['download']['avg_mib_s']:.2f} MiB/s | "
+            f"DC{best.get('dc_id')} | {best.get('crypto_backend')}"
+        )
+    errs = [r for r in report["results"] if r.get("error")]
+    if errs:
+        print("\nErrors:")
+        for e in errs:
+            print(f"  - {e['label']}: {e['error']}")
     print(f"\nSaved JSON: {report['json_path']}")
     print(f"Saved CSV:  {report['csv_path']}")
     return 0

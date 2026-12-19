@@ -59,12 +59,42 @@ def _filter_kwargs(callable_obj: Any, kwargs: dict[str, Any]) -> dict[str, Any]:
         return kwargs
 
 
+def _build_auth(auth_cls: Any, app: Any, target_dc: int, dc_ip: str, port: int = 443) -> Any:
+    """
+    Instantiate Auth across all Pyrogram-family signatures:
+      - Kurigram:  (client, dc_id, server_address, port, test_mode)
+      - wzgram v3: (client, dc_id, test_mode, server_address=None, port=None)
+      - Hydrogram: (client, dc_id, test_mode)
+    """
+    candidates = {
+        "client": app,
+        "dc_id": target_dc,
+        "test_mode": False,
+        "server_address": dc_ip,
+        "port": port,
+    }
+    return auth_cls(**_filter_kwargs(auth_cls.__init__, candidates))
+
+
+def _resolve_prod_dc_ip(tg_mod_name: str, target_dc: int) -> str:
+    try:
+        dc_mod = importlib.import_module(f"{tg_mod_name}.session.internals.data_center")
+        prod = getattr(getattr(dc_mod, "DataCenter", None), "PROD", None)
+        if isinstance(prod, dict) and target_dc in prod:
+            return str(prod[target_dc])
+    except Exception:
+        pass
+    return DC_ADDRESSES[target_dc]
+
+
 def _patch_initial_dc(tg_mod_name: str, app: Any, target_dc: int) -> None:
     if target_dc not in DC_ADDRESSES or not hasattr(app, "load_session"):
         return
     orig_load_session = app.load_session
 
     async def custom_load_session() -> None:
+        if not hasattr(app, "_state_marks"):
+            app._state_marks = {}
         await app.storage.open()
         session_empty = any(
             [
@@ -75,7 +105,7 @@ def _patch_initial_dc(tg_mod_name: str, app: Any, target_dc: int) -> None:
             ]
         )
         if session_empty:
-            dc_ip = DC_ADDRESSES[target_dc]
+            dc_ip = _resolve_prod_dc_ip(tg_mod_name, target_dc)
             auth_mod = importlib.import_module(f"{tg_mod_name}.session.auth")
             await app.storage.api_id(app.api_id)
             await app.storage.dc_id(target_dc)
@@ -83,7 +113,8 @@ def _patch_initial_dc(tg_mod_name: str, app: Any, target_dc: int) -> None:
             await app.storage.port(443)
             await app.storage.date(0)
             await app.storage.test_mode(False)
-            auth_key = await auth_mod.Auth(app, target_dc, dc_ip, 443, False).create()
+            auth = _build_auth(auth_mod.Auth, app, target_dc, dc_ip, 443)
+            auth_key = await auth.create()
             await app.storage.auth_key(auth_key)
             await app.storage.user_id(None)
             await app.storage.is_bot(None)

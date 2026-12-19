@@ -8,11 +8,34 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "workers"))
 
 import _common  # noqa: E402
+import pyrogram_family  # noqa: E402
 from bench.config import ConfigError, load_settings  # noqa: E402
 from bench.testfile import create_seed_file  # noqa: E402
 
 
 class WorkersAndConfigTests(unittest.TestCase):
+    def test_build_auth_handles_kurigram_wzgram_and_hydrogram_signatures(self):
+        class KurigramAuth:
+            def __init__(self, client, dc_id, server_address, port, test_mode):
+                self.args = (client, dc_id, server_address, port, test_mode)
+
+        class WzgramAuth:
+            def __init__(self, client, dc_id, test_mode, server_address=None, port=None):
+                self.args = (client, dc_id, test_mode, server_address, port)
+
+        class HydrogramAuth:
+            def __init__(self, client, dc_id, test_mode):
+                self.args = (client, dc_id, test_mode)
+
+        k = pyrogram_family._build_auth(KurigramAuth, "app", 5, "91.108.56.165", 443)
+        self.assertEqual(k.args, ("app", 5, "91.108.56.165", 443, False))
+
+        w = pyrogram_family._build_auth(WzgramAuth, "app", 5, "91.108.56.130", 443)
+        self.assertEqual(w.args, ("app", 5, False, "91.108.56.130", 443))
+
+        h = pyrogram_family._build_auth(HydrogramAuth, "app", 5, "91.108.56.165", 443)
+        self.assertEqual(h.args, ("app", 5, False))
+
     def test_parse_message_link_variants(self):
         self.assertEqual(_common.parse_message_link("https://t.me/c/1234567890/42"), (-1001234567890, 42))
         self.assertEqual(_common.parse_message_link("https://t.me/c/1234567890/99/42"), (-1001234567890, 42))
