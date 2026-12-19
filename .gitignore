@@ -1,0 +1,47 @@
+# Secrets & Telegram sessions — NEVER commit
+.env
+.env.*
+!.env.example
+*.session
+*.session-journal
+*.session-shm
+*.session-wal
+*.session_str
+cookies.txt
+
+# Isolated worker virtualenvs & Go caches
+.venv/
+venv/
+venvs/
+.uv-cache/
+.go-build/
+
+# Benchmark outputs & temp files
+runs/
+results/
+tmp/
+temp/
+downloads/
+/tmp/tg_speed_bench/
+*.bin
+*.part
+*.aria2
+*.mp4
+*.mkv
+*.ts
+
+# Logs
+*.log
+bot.log
+
+# Python & Jupyter
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# OS
+.DS_Store
+Thumbs.db
