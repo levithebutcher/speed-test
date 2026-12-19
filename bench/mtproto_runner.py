@@ -374,11 +374,17 @@ def _cli() -> int:
     parser.add_argument("--message-link", default=None, help="Existing Telegram message link (tglib-bench mode)")
     parser.add_argument("--rounds", type=int, default=None, help="Number of repeat rounds")
     parser.add_argument("--preset", default=None, choices=list(TUNING_PRESETS), help="Tuning sweep preset")
+    parser.add_argument("--timeout", type=int, default=240, help="Per-worker timeout in seconds (default: 240)")
     parser.add_argument("--force-reinstall", action="store_true")
     args = parser.parse_args()
 
     settings = load_settings(require_bot_token=not bool(os.getenv("USER_SESSION_STRING", "").strip()))
+    if args.timeout and args.timeout > 0:
+        from dataclasses import replace
+
+        settings = replace(settings, transfer_timeout_sec=int(args.timeout))
     workers = [w.strip() for w in args.workers.split(",") if w.strip()]
+    last_progress_print = {"t": 0.0}
 
     async def log_progress(stage: str, payload: dict[str, Any]) -> None:
         if stage == "sysinfo":
@@ -388,9 +394,32 @@ def _cli() -> int:
         elif stage == "venv":
             print(f"-> Environment ready check: {payload.get('worker')}", flush=True)
         elif stage == "worker_start":
+            last_progress_print["t"] = 0.0
             print(
                 f"\n[{payload.get('index')}/{payload.get('total_jobs')}] "
                 f"Testing {payload.get('worker')} (round {payload.get('round')})...",
+                flush=True,
+            )
+        elif stage == "start":
+            print(
+                f"   connected setup: v{payload.get('lib_version')} | "
+                f"crypto={payload.get('crypto_backend')} | uvloop={payload.get('uvloop')}",
+                flush=True,
+            )
+        elif stage == "phase":
+            total_mib = int(payload.get("total", 0) or 0) / (1024 * 1024)
+            print(f"   -> {payload.get('direction')} started ({total_mib:.1f} MiB)...", flush=True)
+        elif stage == "progress":
+            now = asyncio.get_running_loop().time()
+            if now - last_progress_print["t"] < 4.0:
+                return
+            last_progress_print["t"] = now
+            cur_mib = int(payload.get("current", 0) or 0) / (1024 * 1024)
+            tot_mib = int(payload.get("total", 0) or 0) / (1024 * 1024)
+            pct = (cur_mib / tot_mib * 100.0) if tot_mib > 0 else 0.0
+            print(
+                f"      [{payload.get('direction')}] {cur_mib:.1f}/{tot_mib:.1f} MiB "
+                f"({pct:.0f}%) @ {payload.get('inst_mib_s', 0):.2f} MiB/s",
                 flush=True,
             )
         elif stage == "flood_wait":
@@ -410,10 +439,17 @@ def _cli() -> int:
             if payload.get("error"):
                 print(f"   FAIL | {payload.get('error')}", flush=True)
             else:
-                ul_txt = f"{ul['avg_mib_s']:.2f} MiB/s (stab {ul['stability_score']:.0f})" if ul.get("success") else f"FAIL ({ul.get('error')})"
-                dl_txt = f"{dl['avg_mib_s']:.2f} MiB/s (stab {dl['stability_score']:.0f})" if dl.get("success") else f"FAIL ({dl.get('error')})"
+                def _fmt_side(m: dict[str, Any]) -> str:
+                    if not m.get("success"):
+                        return f"FAIL ({m.get('error')})"
+                    return (
+                        f"{m['avg_mib_s']:.2f} MiB/s "
+                        f"(p10={m['p10_mib_s']:.1f}, cov={m['cov_pct']:.0f}%, "
+                        f"stalls={m['stalls']}, fw={m['flood_wait_count']}, stab={m['stability_score']:.0f})"
+                    )
+
                 print(
-                    f"   OK   | Upload: {ul_txt} | Download: {dl_txt} | "
+                    f"   OK   | UL: {_fmt_side(ul)} | DL: {_fmt_side(dl)} | "
                     f"DC{payload.get('dc_id')} | {payload.get('crypto_backend')} | uvloop={payload.get('uvloop')}",
                     flush=True,
                 )

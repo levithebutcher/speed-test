@@ -109,8 +109,10 @@ def _patch_initial_dc(tg_mod_name: str, app: Any, target_dc: int) -> None:
             auth_mod = importlib.import_module(f"{tg_mod_name}.session.auth")
             await app.storage.api_id(app.api_id)
             await app.storage.dc_id(target_dc)
-            await app.storage.server_address(dc_ip)
-            await app.storage.port(443)
+            if hasattr(app.storage, "server_address"):
+                await app.storage.server_address(dc_ip)
+            if hasattr(app.storage, "port"):
+                await app.storage.port(443)
             await app.storage.date(0)
             await app.storage.test_mode(False)
             auth = _build_auth(auth_mod.Auth, app, target_dc, dc_ip, 443)
@@ -152,7 +154,8 @@ async def _run_benchmark(cfg: dict[str, Any]) -> dict[str, Any]:
         "api_hash": api_hash,
         "in_memory": True,
         "no_updates": True,
-        "sleep_threshold": int(params.get("sleep_threshold", 60)),
+        # 0 lets our own handler catch, count, and log every FloodWait transparently.
+        "sleep_threshold": int(params.get("sleep_threshold", 0)),
     }
     if "workers" in params:
         client_kwargs["workers"] = int(params["workers"])
@@ -315,77 +318,86 @@ async def _run_benchmark(cfg: dict[str, Any]) -> dict[str, Any]:
         return raw
 
     uploaded_msg_to_delete = None
+    started = False
     try:
-        async with app:
-            # Persist session string for reuse on subsequent tuning rounds/runs
-            if not session_str and session_cache is not None and hasattr(app, "export_session_string"):
-                try:
-                    exported = await app.export_session_string()
-                    if exported:
-                        write_cached_session(session_cache, exported)
-                except Exception:
-                    pass
-
+        emit_event("phase", direction="connect", dc=target_dc)
+        await asyncio.wait_for(app.start(), timeout=60.0)
+        started = True
+        # Persist session string for reuse on subsequent tuning rounds/runs
+        if not session_str and session_cache is not None and hasattr(app, "export_session_string"):
             try:
-                result["dc_id"] = await app.storage.dc_id()
+                exported = await app.export_session_string()
+                if exported:
+                    write_cached_session(session_cache, exported)
             except Exception:
-                result["dc_id"] = None
+                pass
 
-            if mode == "message_link":
-                src_chat, src_msg_id = parse_message_link(cfg["message_link"])
-                src_msg = await app.get_messages(chat_id=src_chat, message_ids=src_msg_id)
-                if not src_msg or not (getattr(src_msg, "document", None) or getattr(src_msg, "video", None)):
-                    raise RuntimeError("Source message not found or has no downloadable document/video.")
-                dl_res = await do_download(src_msg)
-                result["download"] = dl_res
-                if dl_res["success"] and dl_path.is_file():
-                    ul_res, sent_msg = await do_upload(dl_path)
-                    result["upload"] = ul_res
-                    if sent_msg is not None:
-                        result["uploaded_message_id"] = sent_msg.id
-                        if delete_uploaded:
-                            uploaded_msg_to_delete = sent_msg.id
-            else:
-                seed_path = Path(cfg["seed_path"])
-                if not seed_path.is_file():
-                    raise FileNotFoundError(f"Seed file missing: {seed_path}")
-                ul_res, sent_msg = await do_upload(seed_path)
+        try:
+            result["dc_id"] = await app.storage.dc_id()
+        except Exception:
+            result["dc_id"] = None
+
+        if mode == "message_link":
+            src_chat, src_msg_id = parse_message_link(cfg["message_link"])
+            src_msg = await app.get_messages(chat_id=src_chat, message_ids=src_msg_id)
+            if not src_msg or not (getattr(src_msg, "document", None) or getattr(src_msg, "video", None)):
+                raise RuntimeError("Source message not found or has no downloadable document/video.")
+            dl_res = await do_download(src_msg)
+            result["download"] = dl_res
+            if dl_res["success"] and dl_path.is_file():
+                ul_res, sent_msg = await do_upload(dl_path)
                 result["upload"] = ul_res
                 if sent_msg is not None:
                     result["uploaded_message_id"] = sent_msg.id
+                    if delete_uploaded:
+                        uploaded_msg_to_delete = sent_msg.id
+        else:
+            seed_path = Path(cfg["seed_path"])
+            if not seed_path.is_file():
+                raise FileNotFoundError(f"Seed file missing: {seed_path}")
+            ul_res, sent_msg = await do_upload(seed_path)
+            result["upload"] = ul_res
+            if sent_msg is not None:
+                result["uploaded_message_id"] = sent_msg.id
 
-                shared_chat_id = cfg.get("shared_chat_id")
-                shared_msg_id = cfg.get("shared_msg_id")
-                target_msg = None
-                if shared_chat_id and shared_msg_id:
-                    target_msg = await app.get_messages(chat_id=int(shared_chat_id), message_ids=int(shared_msg_id))
-                elif sent_msg is not None:
-                    target_msg = sent_msg
+            shared_chat_id = cfg.get("shared_chat_id")
+            shared_msg_id = cfg.get("shared_msg_id")
+            target_msg = None
+            if shared_chat_id and shared_msg_id:
+                target_msg = await app.get_messages(chat_id=int(shared_chat_id), message_ids=int(shared_msg_id))
+            elif sent_msg is not None:
+                target_msg = sent_msg
 
-                if target_msg is not None:
-                    dl_res = await do_download(target_msg)
-                    result["download"] = dl_res
-                else:
-                    result["download"] = {
-                        "direction": "download",
-                        "success": False,
-                        "size_bytes": 0,
-                        "elapsed_sec": 0.0,
-                        "error": "No uploaded message available to download",
-                        "samples": [],
-                    }
+            if target_msg is not None:
+                result["download"] = await do_download(target_msg)
+            else:
+                result["download"] = {
+                    "direction": "download",
+                    "success": False,
+                    "size_bytes": 0,
+                    "elapsed_sec": 0.0,
+                    "error": "No uploaded message available to download",
+                    "samples": [],
+                }
 
-                if sent_msg is not None and delete_uploaded and not cfg.get("keep_as_shared", False):
-                    uploaded_msg_to_delete = sent_msg.id
+            if sent_msg is not None and delete_uploaded and not cfg.get("keep_as_shared", False):
+                uploaded_msg_to_delete = sent_msg.id
 
-            if uploaded_msg_to_delete is not None:
-                try:
-                    await app.delete_messages(chat_id=chat_id, message_ids=uploaded_msg_to_delete)
-                except Exception:
-                    pass
+        if uploaded_msg_to_delete is not None:
+            try:
+                await app.delete_messages(chat_id=chat_id, message_ids=uploaded_msg_to_delete)
+            except Exception:
+                pass
+    except asyncio.TimeoutError:
+        result["error"] = "TimeoutError: Connect/login timed out after 60s"
     except Exception as exc:
         result["error"] = f"{type(exc).__name__}: {exc}"
     finally:
+        if started:
+            try:
+                await asyncio.wait_for(app.stop(), timeout=10.0)
+            except Exception:
+                pass
         dl_path.unlink(missing_ok=True)
         # Clean up stray files created by Pyrogram if saved under slightly different name
         for leftover in work_dir.glob(f"{cfg['worker_id']}_r{cfg.get('round', 1)}_*"):

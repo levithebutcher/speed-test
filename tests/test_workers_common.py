@@ -36,6 +36,39 @@ class WorkersAndConfigTests(unittest.TestCase):
         h = pyrogram_family._build_auth(HydrogramAuth, "app", 5, "91.108.56.165", 443)
         self.assertEqual(h.args, ("app", 5, False))
 
+    def test_patch_initial_dc_skips_missing_server_address_and_port(self):
+        import asyncio
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, patch
+
+        storage = SimpleNamespace(
+            open=AsyncMock(),
+            test_mode=AsyncMock(return_value=None),
+            auth_key=AsyncMock(return_value=None),
+            user_id=AsyncMock(return_value=None),
+            is_bot=AsyncMock(return_value=None),
+            api_id=AsyncMock(),
+            dc_id=AsyncMock(),
+            date=AsyncMock(),
+        )
+        # Note: NO server_address / port methods (matches PyrogramMod MemoryStorage!)
+        app = SimpleNamespace(api_id=123, storage=storage, load_session=AsyncMock())
+
+        class FakeAuth:
+            def __init__(self, client, dc_id, test_mode):
+                self.args = (client, dc_id, test_mode)
+
+            async def create(self):
+                return b"key"
+
+        fake_auth_mod = SimpleNamespace(Auth=FakeAuth)
+        with patch.object(pyrogram_family.importlib, "import_module", return_value=fake_auth_mod):
+            pyrogram_family._patch_initial_dc("pyrogram", app, 5)
+            asyncio.run(app.load_session())
+
+        storage.dc_id.assert_awaited_with(5)
+        storage.auth_key.assert_awaited_with(b"key")
+
     def test_parse_message_link_variants(self):
         self.assertEqual(_common.parse_message_link("https://t.me/c/1234567890/42"), (-1001234567890, 42))
         self.assertEqual(_common.parse_message_link("https://t.me/c/1234567890/99/42"), (-1001234567890, 42))

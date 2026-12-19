@@ -392,11 +392,12 @@ async def _run_benchmark(cfg: dict[str, Any]) -> dict[str, Any]:
             return raw
 
     try:
-        await client.connect()
+        emit_event("phase", direction="connect", dc=0)
+        await asyncio.wait_for(client.connect(), timeout=60.0)
         if not await client.is_user_authorized():
             if not bot_token:
                 raise RuntimeError("Session unauthorized and BOT_TOKEN not set.")
-            await client.sign_in(bot_token=bot_token)
+            await asyncio.wait_for(client.sign_in(bot_token=bot_token), timeout=60.0)
             if session_cache is not None:
                 write_cached_session(session_cache, client.session.save())
         result["dc_id"] = getattr(client.session, "dc_id", None)
